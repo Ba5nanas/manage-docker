@@ -1,0 +1,34 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: manage-docker-backend
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - backend-data:/data
+    environment:
+      - DOCKER_HOST=unix:///var/run/docker.sock
+    restart: unless-stopped
+    networks:
+      - manage-docker-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: manage-docker-frontend
+    ports:
+      - "3002:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - manage-docker-net
+
+volumes:
+  backend-data:
+
+networks:
+  manage-docker-net:
+    driver: bridge
