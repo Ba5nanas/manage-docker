@@ -68,6 +68,8 @@ func main() {
 		api.POST("/containers/:id/start", dockerHandler.StartContainer)
 		api.POST("/containers/:id/stop", dockerHandler.StopContainer)
 		api.POST("/containers/:id/restart", dockerHandler.RestartContainer)
+		api.GET("/containers/:id/logs", dockerHandler.ContainerLogs)
+		api.POST("/containers/:id/exec", dockerHandler.ContainerExec)
 		api.DELETE("/containers/:id", dockerHandler.RemoveContainer)
 		api.POST("/containers/prune", dockerHandler.PruneContainers)
 		api.POST("/containers/run", dockerHandler.RunContainer)

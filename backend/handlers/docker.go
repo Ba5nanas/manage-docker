@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,6 +41,40 @@ func (h *DockerHandler) Close() {
 	if h.cli != nil {
 		h.cli.Close()
 	}
+}
+
+// demuxDockerStream reads Docker multiplexed stream and separates stdout/stderr
+func demuxDockerStream(reader io.Reader) ([]byte, []byte, error) {
+	header := make([]byte, 8)
+	var stdout, stderr bytes.Buffer
+
+	for {
+		_, err := io.ReadFull(reader, header)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+
+		streamType := header[0]
+		size := binary.BigEndian.Uint32(header[4:8])
+
+		payload := make([]byte, size)
+		_, err = io.ReadFull(reader, payload)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		switch streamType {
+		case 1:
+			stdout.Write(payload)
+		case 2:
+			stderr.Write(payload)
+		}
+	}
+
+	return stdout.Bytes(), stderr.Bytes(), nil
 }
 
 func getContainerOwner(labels map[string]string) string {
@@ -263,6 +299,127 @@ func (h *DockerHandler) RestartContainer(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, models.APIResponse{Success: true, Message: fmt.Sprintf("container %s restarted", id)})
+}
+
+func (h *DockerHandler) ContainerLogs(c *gin.Context) {
+	ctx := context.Background()
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		c.JSON(http.StatusBadRequest, models.APIResponse{Success: false, Message: "container id is required"})
+		return
+	}
+
+	inspect, err := h.cli.ContainerInspect(ctx, id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+
+	owner := getContainerOwner(inspect.Config.Labels)
+	if !canManageContainer(c, owner) {
+		c.JSON(http.StatusForbidden, models.APIResponse{Success: false, Message: "you can only view logs of your own containers"})
+		return
+	}
+
+	tail := c.DefaultQuery("tail", "100")
+	since := c.Query("since")
+	until := c.Query("until")
+
+	options := container.LogsOptions{
+		ShowStdout: true,
+		ShowStderr: true,
+		Tail:       tail,
+		Timestamps: true,
+	}
+	if since != "" {
+		options.Since = since
+	}
+	if until != "" {
+		options.Until = until
+	}
+
+	reader, err := h.cli.ContainerLogs(ctx, id, options)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+	defer reader.Close()
+
+	stdout, stderr, err := demuxDockerStream(reader)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, models.APIResponse{
+		Success: true,
+		Data: gin.H{
+			"stdout": string(stdout),
+			"stderr": string(stderr),
+		},
+	})
+}
+
+func (h *DockerHandler) ContainerExec(c *gin.Context) {
+	ctx := context.Background()
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		c.JSON(http.StatusBadRequest, models.APIResponse{Success: false, Message: "container id is required"})
+		return
+	}
+
+	inspect, err := h.cli.ContainerInspect(ctx, id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+
+	owner := getContainerOwner(inspect.Config.Labels)
+	if !canManageContainer(c, owner) {
+		c.JSON(http.StatusForbidden, models.APIResponse{Success: false, Message: "you can only exec into your own containers"})
+		return
+	}
+
+	var req struct {
+		Command string `json:"command" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+
+	execConfig := container.ExecOptions{
+		AttachStdout: true,
+		AttachStderr: true,
+		Cmd:          []string{"sh", "-c", req.Command},
+	}
+
+	execResp, err := h.cli.ContainerExecCreate(ctx, id, execConfig)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+
+	attachResp, err := h.cli.ContainerExecAttach(ctx, execResp.ID, container.ExecAttachOptions{})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+	defer attachResp.Close()
+
+	stdout, stderr, err := demuxDockerStream(attachResp.Reader)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.APIResponse{Success: false, Message: err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, models.APIResponse{
+		Success: true,
+		Data: gin.H{
+			"stdout": string(stdout),
+			"stderr": string(stderr),
+		},
+	})
 }
 
 func (h *DockerHandler) RemoveContainer(c *gin.Context) {

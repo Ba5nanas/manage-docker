@@ -46,12 +46,31 @@ const ActivityIcon = () => (
 const ShieldIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
 )
+const LogsIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+)
+const TerminalIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+)
+const XIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+)
 
 export function ContainerTable({ containers }: { containers: Container[] }) {
   const queryClient = useQueryClient()
   const [loading, setLoading] = React.useState<string | null>(null)
   const currentUser = getUser()
   const isSuperadmin = currentUser?.role === 'superadmin'
+
+  // Logs modal state
+  const [logsModal, setLogsModal] = React.useState<{open: boolean; id: string; name: string; logs: string; loading: boolean}>({
+    open: false, id: '', name: '', logs: '', loading: false
+  })
+
+  // Exec modal state
+  const [execModal, setExecModal] = React.useState<{open: boolean; id: string; name: string; command: string; output: string; loading: boolean}>({
+    open: false, id: '', name: '', command: '', output: '', loading: false
+  })
 
   const running = containers.filter((c) => c.state === 'running')
   const stopped = containers.filter((c) => c.state !== 'running')
@@ -98,6 +117,31 @@ export function ContainerTable({ containers }: { containers: Container[] }) {
       refresh()
     } catch (err: any) {
       alert(err.response?.data?.message || err.message)
+    }
+  }
+
+  const openLogs = async (id: string, name: string) => {
+    setLogsModal({ open: true, id, name, logs: '', loading: true })
+    try {
+      const res = await api.get(`/containers/${id}/logs?tail=200`)
+      const data = res.data.data
+      const out = [data.stdout, data.stderr].filter(Boolean).join('\n')
+      setLogsModal((prev) => ({ ...prev, logs: out || '(no logs)', loading: false }))
+    } catch (err: any) {
+      setLogsModal((prev) => ({ ...prev, logs: err.response?.data?.message || 'Failed to load logs', loading: false }))
+    }
+  }
+
+  const runExec = async () => {
+    if (!execModal.command.trim()) return
+    setExecModal((prev) => ({ ...prev, loading: true, output: '' }))
+    try {
+      const res = await api.post(`/containers/${execModal.id}/exec`, { command: execModal.command })
+      const data = res.data.data
+      const out = [data.stdout, data.stderr].filter(Boolean).join('\n')
+      setExecModal((prev) => ({ ...prev, output: out || '(no output)', loading: false }))
+    } catch (err: any) {
+      setExecModal((prev) => ({ ...prev, output: err.response?.data?.message || 'Exec failed', loading: false }))
     }
   }
 
@@ -272,6 +316,24 @@ export function ContainerTable({ containers }: { containers: Container[] }) {
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          disabled={!!loading || !manageable}
+                          onClick={() => openLogs(c.id, c.names[0]?.replace('/', '') || c.id.slice(0, 12))}
+                          className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+                          title={manageable ? 'View Logs' : 'Not your container'}
+                        >
+                          <LogsIcon />
+                        </button>
+                        {c.state === 'running' && (
+                          <button
+                            disabled={!!loading || !manageable}
+                            onClick={() => setExecModal({ open: true, id: c.id, name: c.names[0]?.replace('/', '') || c.id.slice(0, 12), command: '', output: '', loading: false })}
+                            className="p-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+                            title={manageable ? 'Exec' : 'Not your container'}
+                          >
+                            <TerminalIcon />
+                          </button>
+                        )}
                         {c.state !== 'running' && (
                           <button
                             disabled={!!loading || !manageable}
@@ -343,6 +405,92 @@ export function ContainerTable({ containers }: { containers: Container[] }) {
           </table>
         </div>
       </div>
+
+      {/* Logs Modal */}
+      {logsModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-4xl max-h-[80vh] flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+              <h3 className="text-sm font-semibold text-slate-800">Logs: {logsModal.name}</h3>
+              <button onClick={() => setLogsModal({ open: false, id: '', name: '', logs: '', loading: false })} className="text-slate-400 hover:text-slate-600">
+                <XIcon />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-4 bg-slate-900">
+              {logsModal.loading ? (
+                <div className="flex items-center justify-center py-8">
+                  <span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                </div>
+              ) : (
+                <pre className="text-xs text-slate-200 font-mono whitespace-pre-wrap break-all">{logsModal.logs}</pre>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 border-t border-slate-100">
+              <button
+                onClick={() => openLogs(logsModal.id, logsModal.name)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition"
+              >
+                Refresh
+              </button>
+              <button
+                onClick={() => setLogsModal({ open: false, id: '', name: '', logs: '', loading: false })}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exec Modal */}
+      {execModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[80vh] flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+              <h3 className="text-sm font-semibold text-slate-800">Exec: {execModal.name}</h3>
+              <button onClick={() => setExecModal({ open: false, id: '', name: '', command: '', output: '', loading: false })} className="text-slate-400 hover:text-slate-600">
+                <XIcon />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={execModal.command}
+                  onChange={(e) => setExecModal((prev) => ({ ...prev, command: e.target.value }))}
+                  onKeyDown={(e) => e.key === 'Enter' && runExec()}
+                  placeholder="e.g. ls -la, ps aux, cat /etc/os-release"
+                  className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <button
+                  onClick={runExec}
+                  disabled={execModal.loading || !execModal.command.trim()}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition disabled:opacity-50 inline-flex items-center gap-2"
+                >
+                  {execModal.loading && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+                  Run
+                </button>
+              </div>
+              <div className="bg-slate-900 rounded-lg p-3 min-h-[200px] max-h-[400px] overflow-auto">
+                {execModal.output ? (
+                  <pre className="text-xs text-slate-200 font-mono whitespace-pre-wrap break-all">{execModal.output}</pre>
+                ) : (
+                  <p className="text-xs text-slate-500 italic">Output will appear here...</p>
+                )}
+              </div>
+            </div>
+            <div className="flex justify-end px-5 py-3 border-t border-slate-100">
+              <button
+                onClick={() => setExecModal({ open: false, id: '', name: '', command: '', output: '', loading: false })}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
