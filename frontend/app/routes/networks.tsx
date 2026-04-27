@@ -2,6 +2,7 @@ import { createRoute } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as React from 'react'
 import { api } from '../utils/api'
+import { getUser } from '../utils/auth'
 import { rootRoute } from './__root'
 
 export const networksRoute = createRoute({
@@ -23,14 +24,16 @@ function NetworksComponent() {
   const [creating, setCreating] = React.useState(false)
   const [formError, setFormError] = React.useState('')
 
-  const removeNetwork = async (id: string, name: string) => {
-    if (!confirm(`Remove network "${name}"?`)) return
-    try {
-      await api.delete(`/networks/${id}`)
-      queryClient.invalidateQueries({ queryKey: ['networks'] })
-    } catch (err: any) {
-      alert(err.response?.data?.message || err.message)
-    }
+  const currentUser = getUser()
+  const isSuperadmin = currentUser?.role === 'superadmin'
+
+  const getOwner = (labels: Record<string, string> | undefined) => {
+    return labels?.['manage-docker.owner'] || ''
+  }
+
+  const canManage = (owner: string) => {
+    if (isSuperadmin) return true
+    return owner === currentUser?.username
   }
 
   const createNetwork = async (e: React.FormEvent) => {
@@ -47,6 +50,16 @@ function NetworksComponent() {
       setFormError(err.response?.data?.message || 'Failed to create network')
     } finally {
       setCreating(false)
+    }
+  }
+
+  const removeNetwork = async (id: string, name: string) => {
+    if (!confirm(`Remove network "${name}"?`)) return
+    try {
+      await api.delete(`/networks/${id}`)
+      queryClient.invalidateQueries({ queryKey: ['networks'] })
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message)
     }
   }
 
@@ -118,31 +131,49 @@ function NetworksComponent() {
               <th className="px-6 py-4">ID</th>
               <th className="px-6 py-4">Driver</th>
               <th className="px-6 py-4">Scope</th>
+              <th className="px-6 py-4">Owner</th>
               <th className="px-6 py-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {networks.map((net: any) => (
-              <tr key={net.Id} className="hover:bg-slate-50/60 transition-colors">
-                <td className="px-6 py-4 font-medium text-slate-900">{net.Name}</td>
-                <td className="px-6 py-4 font-mono text-slate-500">{net.Id.slice(0, 12)}</td>
-                <td className="px-6 py-4">
-                  <span className="px-2 py-1 bg-slate-100 text-slate-700 rounded-md text-xs font-medium">{net.Driver}</span>
-                </td>
-                <td className="px-6 py-4 text-slate-500">{net.Scope}</td>
-                <td className="px-6 py-4 text-right">
-                  <button
-                    onClick={() => removeNetwork(net.Id, net.Name)}
-                    className="px-3 py-1.5 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg text-xs font-medium transition"
-                  >
-                    Remove
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {networks.map((net: any) => {
+              const owner = getOwner(net.Labels)
+              const manageable = canManage(owner)
+              return (
+                <tr key={net.Id} className="hover:bg-slate-50/60 transition-colors">
+                  <td className="px-6 py-4 font-medium text-slate-900">{net.Name}</td>
+                  <td className="px-6 py-4 font-mono text-slate-500">{net.Id.slice(0, 12)}</td>
+                  <td className="px-6 py-4">
+                    <span className="px-2 py-1 bg-slate-100 text-slate-700 rounded-md text-xs font-medium">{net.Driver}</span>
+                  </td>
+                  <td className="px-6 py-4 text-slate-500">{net.Scope}</td>
+                  <td className="px-6 py-4">
+                    {owner ? (
+                      <span className={`px-2 py-1 rounded-md text-xs font-medium ${
+                        owner === currentUser?.username ? 'bg-blue-50 text-blue-600' : 'bg-slate-100 text-slate-500'
+                      }`}>
+                        {owner}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-300">—</span>
+                    )}
+                  </td>
+                  <td className="px-6 py-4 text-right">
+                    <button
+                      onClick={() => removeNetwork(net.Id, net.Name)}
+                      disabled={!manageable}
+                      className="px-3 py-1.5 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg text-xs font-medium transition disabled:opacity-40"
+                      title={manageable ? 'Remove' : 'Not your network'}
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              )
+            })}
             {networks.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-6 py-8 text-center text-slate-400 text-sm">No networks found</td>
+                <td colSpan={6} className="px-6 py-8 text-center text-slate-400 text-sm">No networks found</td>
               </tr>
             )}
           </tbody>

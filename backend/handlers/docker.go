@@ -638,8 +638,8 @@ func (h *DockerHandler) RemoveNetwork(c *gin.Context) {
 		return
 	}
 	owner := ""
-	if len(nets) > 0 && nets[0].Labels != nil {
-		owner = nets[0].Labels[ownerLabel]
+	if nets.Labels != nil {
+		owner = nets.Labels[ownerLabel]
 	}
 	if !canManageContainer(c, owner) {
 		c.JSON(http.StatusForbidden, models.APIResponse{Success: false, Message: "you can only remove your own networks"})
